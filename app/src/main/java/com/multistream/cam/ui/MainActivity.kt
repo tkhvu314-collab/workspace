@@ -353,6 +353,31 @@ class MainActivity : AppCompatActivity() {
         keyField.addTextChangedListener(tw)
         urlField.addTextChangedListener(tw)
         panelAction.setOnClickListener { onPanelAction() }
+        panel.findViewById<View>(R.id.btnGetKey).setOnClickListener {
+            panelType?.let { t ->
+                when (t) {
+                    DestType.FACEBOOK -> GuideActivity.openUrl(this, GuideActivity.FACEBOOK_URL)
+                    DestType.YOUTUBE -> GuideActivity.openUrl(this, GuideActivity.YOUTUBE_URL)
+                    else -> GuideActivity.open(this, t.key)
+                }
+                if (t == DestType.FACEBOOK || t == DestType.YOUTUBE) {
+                    toast("העתק את מפתח השידור (Stream key), חזור לכאן ולחץ \"הדבק\"")
+                }
+            }
+        }
+        panel.findViewById<View>(R.id.btnPaste).setOnClickListener {
+            val cm = getSystemService(android.content.ClipboardManager::class.java)
+            val txt = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
+            if (txt.isNullOrEmpty()) {
+                toast("אין כלום בהעתקה – קודם העתק את המפתח")
+            } else if (txt.startsWith("rtmp", ignoreCase = true)) {
+                urlField.setText(txt)
+                toast("הודבקה כתובת שרת")
+            } else {
+                keyField.setText(txt)
+                toast("✓ המפתח הודבק")
+            }
+        }
         panel.findViewById<View>(R.id.panelHelp).setOnClickListener {
             panelType?.let { GuideActivity.open(this, it.key) }
         }
@@ -411,6 +436,16 @@ class MainActivity : AppCompatActivity() {
         bitrateSlider.value = BITRATE_OPTIONS.indexOf(c.bitrateMbps).coerceAtLeast(0).toFloat()
         rtmpFields.visibility = if (t.isRtmp) View.VISIBLE else View.GONE
         panel.findViewById<View>(R.id.panelHelp).visibility = if (t.isRtmp) View.VISIBLE else View.GONE
+        panel.findViewById<MaterialButton>(R.id.btnGetKey).apply {
+            backgroundTintList = ColorStateList.valueOf(
+                when (t) {
+                    DestType.FACEBOOK -> Color.rgb(0x18, 0x77, 0xF2)
+                    DestType.YOUTUBE -> Color.rgb(0xFF, 0x00, 0x33)
+                    else -> Color.rgb(0x7C, 0x4D, 0xFF)
+                }
+            )
+            text = if (t == DestType.CUSTOM) "📖 איך מגדירים שרת נוסף?" else "🔑 להעתקת המפתח לחץ כאן"
+        }
         if (keyField.text?.toString() != c.key) keyField.setText(c.key)
         if (urlField.text?.toString() != c.url) urlField.setText(c.url)
         panelHint.text = hintFor(t)

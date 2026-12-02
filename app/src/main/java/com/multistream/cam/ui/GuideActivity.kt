@@ -58,27 +58,27 @@ class GuideActivity : AppCompatActivity() {
         bullet("בתחתית המסך יש חלון קטן לכל יעד שמראה בדיוק מה הוא מקבל. לחיצה מגדילה אותו. כפתור 👁 מסתיר / מציג.")
 
         section("facebook", "פייסבוק – איך משיגים מפתח שידור", R.drawable.ic_dest_facebook)
-        step(1, "פותחים את Facebook Live Producer (בכפתור למטה, או בדפדפן: facebook.com/live/producer).")
+        step(1, "לוחצים על הכפתור הכחול \"🔑 להעתקת המפתח לחץ כאן\" (למטה, או בחלון של פייסבוק באפליקציה) – נפתח Facebook Live Producer.")
         step(2, "בוחרים \"שידור חי\" ואיפה לפרסם – הפרופיל שלך או דף שאתה מנהל.")
         step(3, "בוחרים \"תוכנת שידור\" (Streaming software).")
         step(4, "מעתיקים את \"מפתח השידור\" (Stream key).")
-        step(5, "באפליקציה: לוחצים על כרטיס \"פייסבוק לייב\" ומדביקים בשדה \"מפתח שידור\". את \"כתובת השרת\" לא משנים.")
+        step(5, "חוזרים לאפליקציה, לוחצים על כרטיס \"פייסבוק לייב\" ואז על \"📋 הדבק\". את \"כתובת השרת\" לא משנים.")
         step(6, "מתחילים לשדר באפליקציה, ואז חוזרים לדף של פייסבוק ולוחצים \"שידור חי\" (Go live) – רק אז הצופים רואים.")
         tip("כדאי לסמן בפייסבוק \"השתמש במפתח שידור קבוע\" (persistent stream key) – ככה לא צריך להעתיק מפתח חדש בכל פעם.")
         tip("לשידור ניסיון: בחר בפייסבוק פרטיות \"רק אני\".")
         tip("פייסבוק תומך עד 1080p. לשידור לאורך בחר \"לאורך 9:16\".")
-        link("פתח את Facebook Live Producer", "https://www.facebook.com/live/producer", Color.rgb(0x18, 0x77, 0xF2))
+        link("🔑 להעתקת המפתח לחץ כאן – פייסבוק", FACEBOOK_URL, Color.rgb(0x18, 0x77, 0xF2))
 
         section("youtube", "יוטיוב – איך משיגים מפתח שידור", R.drawable.ic_dest_youtube)
-        step(1, "פותחים את YouTube Studio (בכפתור למטה, או בדפדפן: studio.youtube.com).")
+        step(1, "לוחצים על הכפתור האדום \"🔑 להעתקת המפתח לחץ כאן\" (למטה, או בחלון של יוטיוב באפליקציה) – נפתח YouTube Studio.")
         step(2, "לוחצים \"יצירה\" ← \"שידור חי\" (Go live).")
         step(3, "בפעם הראשונה יוטיוב צריך לאשר את הערוץ לשידורים חיים – זה יכול לקחת עד 24 שעות.")
         step(4, "בלשונית \"שידור\" (Stream) מעתיקים את \"מפתח השידור\" (Stream key).")
-        step(5, "באפליקציה: לוחצים על כרטיס \"יוטיוב לייב\" ומדביקים בשדה \"מפתח שידור\". את \"כתובת השרת\" לא משנים.")
+        step(5, "חוזרים לאפליקציה, לוחצים על כרטיס \"יוטיוב לייב\" ואז על \"📋 הדבק\". את \"כתובת השרת\" לא משנים.")
         tip("ביוטיוב המפתח קבוע – מעתיקים פעם אחת וזהו.")
         tip("אם מפעילים ביוטיוב \"התחלה אוטומטית\" (Auto-start), השידור עולה לאוויר לבד ברגע שמתחילים לשדר מהאפליקציה. אחרת לוחצים \"שידור חי\" ב-YouTube Studio.")
         tip("יוטיוב תומך עד 4K.")
-        link("פתח את YouTube Studio", "https://studio.youtube.com", Color.rgb(0xFF, 0x00, 0x33))
+        link("🔑 להעתקת המפתח לחץ כאן – יוטיוב", YOUTUBE_URL, Color.rgb(0xFF, 0x00, 0x33))
 
         section("record", "שמירה בטלפון", R.drawable.ic_dest_record)
         para("הסרטון נשמר בגלריה, בתיקייה Movies/MultiStreamCam. אפשר לבחור לרוחב או לאורך ובאיזו איכות – עד 4K. ההקלטה נשמרת באיכות מלאה גם כשהאינטרנט חלש.")
@@ -186,6 +186,8 @@ class GuideActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_SECTION = "section"
+        const val FACEBOOK_URL = "https://www.facebook.com/live/producer"
+        const val YOUTUBE_URL = "https://www.youtube.com/live_dashboard"
         private const val PREFS = "guide"
 
         fun open(ctx: Context, section: String? = null) {
