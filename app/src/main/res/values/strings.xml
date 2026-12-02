@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">לייב סטרימינג</string>
+    <string name="app_name">סטרימינג</string>
     <string name="notif_channel">שידור פעיל</string>
     <string name="notif_text">משדר / מקליט ברקע</string>
 </resources>
