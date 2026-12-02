@@ -65,6 +65,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnTrack: ImageView
     private lateinit var trackLabel: TextView
     private lateinit var trackBox: View
+    private lateinit var monitorRow: LinearLayout
+    private lateinit var btnMonitors: ImageView
+    private var showMonitors = true
+    private var monitorKey = ""
+    private val monitorViews = LinkedHashMap<DestType, MonitorView>()
+    private val enlarged = HashSet<DestType>()
 
     // panel
     private lateinit var panel: View
@@ -127,6 +133,13 @@ class MainActivity : AppCompatActivity() {
         btnTrack = findViewById(R.id.btnTrack)
         trackLabel = findViewById(R.id.trackLabel)
         trackBox = findViewById(R.id.trackBox)
+        monitorRow = findViewById(R.id.monitorRow)
+        btnMonitors = findViewById(R.id.btnMonitors)
+        btnMonitors.setOnClickListener {
+            showMonitors = !showMonitors
+            btnMonitors.setBackgroundResource(if (showMonitors) R.drawable.bg_round_btn_on else R.drawable.bg_round_btn)
+            refresh()
+        }
 
         StreamEngine.init(this)
         StreamEngine.onError = { msg -> toast(msg) }
@@ -581,7 +594,43 @@ class MainActivity : AppCompatActivity() {
         trackLabel.text = if (tracking) "מעקב פועל" else "מעקב"
 
         refreshCards()
+        refreshMonitors()
         updatePanelState()
+    }
+
+    /** One live window per selected / active destination, showing exactly what it receives. */
+    private fun refreshMonitors() {
+        val wanted = if (!showMonitors) emptyList() else DestType.entries.mapNotNull { t ->
+            val c = StreamEngine.entry(t)?.cfg ?: configs[t]?.takeIf { it.enabled }
+            c?.let { t to it.portrait }
+        }
+        val key = wanted.joinToString()
+        if (key != monitorKey) {
+            monitorKey = key
+            monitorViews.values.forEach { it.detach() }
+            monitorRow.removeAllViews()
+            monitorViews.clear()
+            for ((t, portrait) in wanted) {
+                val mv = MonitorView(this, t, portrait, shortName(t))
+                mv.setEnlarged(t in enlarged)
+                mv.setOnClickListener {
+                    if (!enlarged.add(t)) enlarged.remove(t)
+                    mv.setEnlarged(t in enlarged)
+                }
+                monitorRow.addView(mv)
+                monitorViews[t] = mv
+            }
+        }
+        for ((t, mv) in monitorViews) {
+            val e = StreamEngine.entry(t)
+            val active = e != null && e.sink.state() == SinkState.ACTIVE
+            val tag = when {
+                e == null -> ""
+                active -> if (t.isRtmp) "● LIVE  " else "● REC  "
+                else -> "◌ "
+            }
+            mv.setState(tag + shortName(t), e != null, if (active) LIVE_RED else AMBER)
+        }
     }
 
     // ================================================================== helpers

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Live Studio</string>
+    <string name="app_name">סטודיו לייב</string>
     <string name="notif_channel">שידור פעיל</string>
     <string name="notif_text">משדר / מקליט ברקע</string>
 </resources>

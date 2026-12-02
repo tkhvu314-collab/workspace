@@ -94,6 +94,11 @@ object StreamEngine {
     @Volatile var liveStartMs = 0L
         private set
 
+    // Small live previews, one per destination (GL thread only)
+    private class Monitor(val surface: EGLSurface, var w: Int, var h: Int, var portrait: Boolean, val owner: Any)
+    private val monitors = LinkedHashMap<DestType, Monitor>()
+    private var frameNo = 0L
+
     // Tracking
     val crop = CropState()
     private var tracker: FaceTracker? = null
@@ -154,6 +159,37 @@ object StreamEngine {
                 }
             }
         }
+    }
+
+    // ------------------------------------------------------------------ destination previews
+
+    /** Attach / detach the small preview window of a destination (surface = null to detach). */
+    fun setMonitor(type: DestType, surface: Surface?, w: Int, h: Int, portrait: Boolean, owner: Any) {
+        if (!initialized) return
+        runOnGlSync {
+            val old = monitors[type]
+            if (old != null && (surface != null || old.owner === owner)) {
+                monitors.remove(type)
+                egl.makeCurrent(dummySurface)
+                egl.releaseSurface(old.surface)
+            }
+            if (surface != null && surface.isValid) {
+                try {
+                    val es = egl.createWindowSurface(surface)
+                    egl.makeCurrent(es)
+                    android.opengl.EGL14.eglSwapInterval(egl.display, 0)
+                    monitors[type] = Monitor(es, w, h, portrait, owner)
+                } catch (e: Exception) {
+                    Log.w(TAG, "monitor surface", e)
+                }
+            }
+            egl.makeCurrent(previewEgl ?: dummySurface)
+        }
+    }
+
+    fun updateMonitor(type: DestType, w: Int, h: Int, portrait: Boolean, owner: Any) {
+        if (!initialized) return
+        gl.post { monitors[type]?.takeIf { it.owner === owner }?.let { it.w = w; it.h = h; it.portrait = portrait } }
     }
 
     // ------------------------------------------------------------------ camera
@@ -281,6 +317,19 @@ object StreamEngine {
         previewEgl?.let {
             renderer.draw(stMatrix, rot, fullRect, false, previewW, previewH)
             if (!egl.swap(it)) Log.w(TAG, "preview swap failed")
+        }
+
+        frameNo++
+        if (monitors.isNotEmpty() && (frameNo and 1L) == 0L) {
+            for (m in monitors.values) {
+                try {
+                    egl.makeCurrent(m.surface)
+                    renderer.draw(stMatrix, rot, if (m.portrait) cropRect else fullRect, false, m.w, m.h)
+                    egl.swap(m.surface)
+                } catch (e: Exception) {
+                    Log.w(TAG, "monitor draw", e)
+                }
+            }
         }
 
         for (o in outputs) {
