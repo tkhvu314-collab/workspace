@@ -1,11 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">מצלמה רב־שידור</string>
-    <string name="settings">הגדרות יעדים</string>
-    <string name="go_live">התחל</string>
-    <string name="stop">עצור</string>
-    <string name="tracking_on">מעקב: פועל</string>
-    <string name="tracking_off">מעקב: כבוי</string>
+    <string name="app_name">Live Studio</string>
     <string name="notif_channel">שידור פעיל</string>
     <string name="notif_text">משדר / מקליט ברקע</string>
 </resources>

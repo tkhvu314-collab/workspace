@@ -165,13 +165,21 @@ class Mp4Sink(private val ctx: Context, private val label: String) : MediaSink {
             val err = error
             if (err != null) err
             else if (!started || baseUs < 0) "מתכונן..."
-            else "● מקליט • ${"%.0f".format(bytesWritten / (1024.0 * 1024.0))}MB"
+            else formatSize(bytesWritten)
         }
     }
 
     override fun hasError(): Boolean = error != null
 
+    override fun state(): SinkState = synchronized(lock) {
+        if (error != null) SinkState.ERROR else if (started && baseUs >= 0) SinkState.ACTIVE else SinkState.STARTING
+    }
+
     companion object {
         private const val TAG = "Mp4Sink"
+
+        fun formatSize(b: Long): String =
+            if (b >= 1024L * 1024 * 1024) "%.2f GB".format(b / (1024.0 * 1024 * 1024))
+            else "%.0f MB".format(b / (1024.0 * 1024))
     }
 }

@@ -16,6 +16,17 @@ class AudioEncoder(private val sinks: CopyOnWriteArrayList<MediaSink>) {
     private var thread: Thread? = null
     @Volatile var error: String? = null
         private set
+    @Volatile private var lastFormat: MediaFormat? = null
+
+    /** Adds a sink while running; it first receives the current audio format. */
+    fun addSink(s: MediaSink) {
+        lastFormat?.let { s.onAudioFormat(it) }
+        sinks.add(s)
+    }
+
+    fun removeSink(s: MediaSink) {
+        sinks.remove(s)
+    }
 
     fun start() {
         running = true
@@ -93,6 +104,7 @@ class AudioEncoder(private val sinks: CopyOnWriteArrayList<MediaSink>) {
             val idx = codec.dequeueOutputBuffer(info, 0)
             if (idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                 val f = codec.outputFormat
+                lastFormat = f
                 sinks.forEach { it.onAudioFormat(f) }
             } else if (idx >= 0) {
                 val buf = codec.getOutputBuffer(idx)

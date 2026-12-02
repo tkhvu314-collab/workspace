@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#000000">
@@ -21,80 +22,153 @@
             android:layout_height="match_parent" />
     </com.multistream.cam.ui.AspectFrameLayout>
 
-    <!-- status (top) -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="80dp"
+        android:layout_gravity="top"
+        android:background="@drawable/bg_gradient_top" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="60dp"
+        android:layout_gravity="bottom"
+        android:background="@drawable/bg_gradient_bottom" />
+
+    <!-- top bar -->
     <LinearLayout
-        android:id="@+id/statusPanel"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="top|start"
-        android:layout_margin="10dp"
-        android:background="@drawable/bg_panel"
-        android:orientation="vertical"
-        android:padding="8dp">
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="10dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
 
         <TextView
-            android:id="@+id/timer"
+            android:id="@+id/livePill"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:background="@drawable/bg_pill_live"
+            android:drawableStart="@drawable/dot_live"
+            android:drawablePadding="7dp"
+            android:fontFamily="sans-serif-medium"
+            android:paddingHorizontal="14dp"
+            android:paddingVertical="6dp"
+            android:text="LIVE 00:00:00"
             android:textColor="#FFFFFF"
-            android:textSize="16sp"
-            android:textStyle="bold" />
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
 
         <TextView
-            android:id="@+id/statusText"
+            android:id="@+id/camInfo"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:lineSpacingExtra="2dp"
-            android:textColor="#FFFFFF"
-            android:textSize="13sp" />
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_pill_dark"
+            android:fontFamily="sans-serif-medium"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="6dp"
+            android:textColor="#E6FFFFFF"
+            android:textSize="12sp" />
     </LinearLayout>
 
-    <!-- controls (side) -->
+    <!-- destinations column -->
+    <LinearLayout
+        android:id="@+id/destColumn"
+        android:layout_width="184dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="start|center_vertical"
+        android:layout_marginStart="12dp"
+        android:orientation="vertical" />
+
+    <!-- side controls -->
     <LinearLayout
         android:layout_width="wrap_content"
         android:layout_height="match_parent"
         android:layout_gravity="end"
+        android:layout_marginEnd="14dp"
         android:gravity="center"
-        android:orientation="vertical"
-        android:padding="10dp">
+        android:orientation="vertical">
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnSettings"
-            android:layout_width="130dp"
+        <LinearLayout
+            android:id="@+id/trackBox"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:backgroundTint="#CC333333"
-            android:text="⚙ הגדרות"
-            android:textColor="#FFFFFF" />
+            android:gravity="center_horizontal"
+            android:orientation="vertical">
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnTrack"
-            android:layout_width="130dp"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:backgroundTint="#CC333333"
-            android:text="@string/tracking_off"
-            android:textColor="#FFFFFF" />
+            <ImageView
+                android:id="@+id/btnTrack"
+                android:layout_width="50dp"
+                android:layout_height="50dp"
+                android:background="@drawable/bg_round_btn"
+                android:padding="13dp"
+                android:src="@drawable/ic_track" />
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnCenter"
-            android:layout_width="130dp"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:backgroundTint="#CC333333"
-            android:text="⊕ מרכז"
-            android:textColor="#FFFFFF" />
+            <TextView
+                android:id="@+id/trackLabel"
+                style="@style/SideLabel"
+                android:text="מעקב" />
 
-        <com.google.android.material.button.MaterialButton
+            <ImageView
+                android:id="@+id/btnCenter"
+                android:layout_width="50dp"
+                android:layout_height="50dp"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_round_btn"
+                android:padding="13dp"
+                android:src="@drawable/ic_recenter" />
+
+            <TextView
+                style="@style/SideLabel"
+                android:text="מרכז" />
+        </LinearLayout>
+
+        <FrameLayout
             android:id="@+id/btnLive"
-            android:layout_width="130dp"
-            android:layout_height="80dp"
-            android:layout_marginTop="16dp"
-            android:backgroundTint="#D32F2F"
-            android:text="@string/go_live"
-            android:textColor="#FFFFFF"
-            android:textSize="20sp"
-            android:textStyle="bold"
-            app:cornerRadius="40dp"
-            xmlns:app="http://schemas.android.com/apk/res-auto" />
+            android:layout_width="86dp"
+            android:layout_height="86dp"
+            android:layout_marginTop="18dp">
+
+            <View
+                android:id="@+id/liveHalo"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:alpha="0"
+                android:background="@drawable/live_halo" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:layout_margin="4dp"
+                android:background="@drawable/live_ring" />
+
+            <View
+                android:id="@+id/liveInner"
+                android:layout_width="56dp"
+                android:layout_height="56dp"
+                android:layout_gravity="center"
+                android:background="@drawable/live_inner_idle" />
+        </FrameLayout>
+
+        <TextView
+            android:id="@+id/liveLabel"
+            style="@style/SideLabel"
+            android:layout_marginTop="4dp"
+            android:text="שדר"
+            android:textSize="13sp"
+            android:textStyle="bold" />
     </LinearLayout>
+
+    <!-- control panel for one platform -->
+    <include
+        android:id="@+id/panel"
+        layout="@layout/panel_dest"
+        android:layout_width="330dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="start"
+        android:layout_marginStart="206dp"
+        android:layout_marginTop="12dp"
+        android:layout_marginBottom="12dp"
+        android:visibility="gone" />
 </FrameLayout>

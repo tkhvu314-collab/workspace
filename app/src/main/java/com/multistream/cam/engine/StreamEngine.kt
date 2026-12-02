@@ -37,9 +37,9 @@ import kotlin.math.abs
 object StreamEngine {
     private const val TAG = "StreamEngine"
 
-    class LiveEntry(val cfg: DestConfig, val sink: MediaSink)
+    class LiveEntry(val cfg: DestConfig, val sink: MediaSink, val startMs: Long, internal val output: Output?)
 
-    private class Output(
+    internal class Output(
         val cfg: DestConfig,
         val encoder: VideoEncoder,
         val surface: EGLSurface,
@@ -84,13 +84,13 @@ object StreamEngine {
     // Outputs
     private val outputs = CopyOnWriteArrayList<Output>()
     private val audioSinks = CopyOnWriteArrayList<MediaSink>()
-    private var audio: AudioEncoder? = null
-    @Volatile var liveEntries: List<LiveEntry> = emptyList()
-        private set
-    @Volatile var isLive = false
-        private set
-    @Volatile var isStopping = false
-        private set
+    @Volatile private var audio: AudioEncoder? = null
+    private val audioLock = Any()
+    private val active = java.util.concurrent.ConcurrentHashMap<DestType, LiveEntry>()
+    private val stopping = java.util.Collections.synchronizedSet(HashSet<DestType>())
+    val isLive: Boolean get() = active.isNotEmpty()
+    val isStopping: Boolean get() = stopping.isNotEmpty()
+    val activeEntries: List<LiveEntry> get() = DestType.entries.mapNotNull { active[it] }
     @Volatile var liveStartMs = 0L
         private set
 
@@ -321,92 +321,85 @@ object StreamEngine {
         return if (abs(t - now) > 1_000_000_000L) now else t
     }
 
-    // ------------------------------------------------------------------ live
+    // ------------------------------------------------------------------ live (per destination)
 
-    /** Starts every enabled destination. Returns false if nothing could start. */
-    fun startLive(configs: List<DestConfig>): Boolean {
-        if (isLive || isStopping) return false
-        val enabled = configs.filter { it.enabled }
-        if (enabled.isEmpty()) {
-            postError("לא נבחר אף יעד – היכנס להגדרות")
-            return false
+    /** Starts one destination (others keep running). Returns false and reports why on failure. */
+    fun startDest(cfg: DestConfig): Boolean {
+        if (active.containsKey(cfg.type) || stopping.contains(cfg.type)) return false
+        if (cfg.type.isRtmp && cfg.url.isBlank()) {
+            postError("${cfg.type.label}: חסרה כתובת שרת"); return false
         }
-        val entries = ArrayList<LiveEntry>()
-        val newOutputs = ArrayList<Output>()
-        audioSinks.clear()
+        if (cfg.type.isRtmp && cfg.key.isBlank() && cfg.type != DestType.CUSTOM) {
+            postError("${cfg.type.label}: חסר מפתח שידור (Stream Key)"); return false
+        }
+        var entry: LiveEntry? = null
+        var failure: String? = null
         runOnGlSync {
-            for (cfg in enabled) {
-                if (cfg.type.isRtmp && cfg.url.isBlank()) {
-                    entries += LiveEntry(cfg, FailedSink("חסרה כתובת שרת")); continue
-                }
-                if (cfg.type.isRtmp && cfg.key.isBlank() && cfg.type != DestType.CUSTOM) {
-                    entries += LiveEntry(cfg, FailedSink("חסר מפתח שידור (Stream Key)")); continue
-                }
-                val sink: MediaSink = if (cfg.type.isRtmp) RtmpSink(cfg) else Mp4Sink(ctx, cfg.type.label)
-                try {
-                    val enc = VideoEncoder(cfg.width, cfg.height, cfg.fps, cfg.bitrate, cfg.type.isRtmp, sink)
-                    (sink as? RtmpSink)?.encoder = enc
-                    val surf = egl.createWindowSurface(enc.inputSurface)
-                    newOutputs += Output(cfg, enc, surf, 1_000_000_000L / cfg.fps)
-                    audioSinks += sink
-                    entries += LiveEntry(cfg, sink)
-                } catch (e: Exception) {
-                    Log.e(TAG, "encoder ${cfg.type}", e)
-                    sink.stop()
-                    entries += LiveEntry(cfg, FailedSink("המקודד נכשל: ${e.message ?: "יותר מדי יעדים באיכות גבוהה?"}"))
-                }
+            val sink: MediaSink = if (cfg.type.isRtmp) RtmpSink(cfg) else Mp4Sink(ctx, cfg.type.label)
+            try {
+                val enc = VideoEncoder(cfg.width, cfg.height, cfg.fps, cfg.bitrate, cfg.type.isRtmp, sink)
+                (sink as? RtmpSink)?.encoder = enc
+                val surf = egl.createWindowSurface(enc.inputSurface)
+                val out = Output(cfg, enc, surf, 1_000_000_000L / cfg.fps)
+                entry = LiveEntry(cfg, sink, SystemClock.elapsedRealtime(), out)
+            } catch (e: Exception) {
+                Log.e(TAG, "encoder ${cfg.type}", e)
+                sink.stop()
+                failure = "${cfg.type.label}: המקודד נכשל – נסה איכות נמוכה יותר (${e.message ?: ""})"
             }
             egl.makeCurrent(previewEgl ?: dummySurface)
         }
-        liveEntries = entries
-        if (newOutputs.isEmpty()) {
-            postError(entries.firstOrNull()?.sink?.status() ?: "שגיאה")
-            liveEntries = emptyList()
+        val e = entry
+        if (e == null) {
+            postError(failure ?: "שגיאה")
             return false
         }
-        outputs.addAll(newOutputs)
-        audio = AudioEncoder(audioSinks).also { it.start() }
-        liveStartMs = SystemClock.elapsedRealtime()
-        isLive = true
+        synchronized(audioLock) {
+            if (active.isEmpty()) liveStartMs = SystemClock.elapsedRealtime()
+            val a = audio ?: AudioEncoder(audioSinks).also { it.start(); audio = it }
+            a.addSink(e.sink)
+            active[cfg.type] = e
+        }
+        outputs.add(e.output!!)
         return true
     }
 
-    /** Stops everything; [done] runs on the main thread when files are finalized. */
-    fun stopLive(done: () -> Unit) {
-        if (!isLive) { done(); return }
-        isLive = false
-        isStopping = true
-        val olds = ArrayList(outputs)
-        runOnGlSync {
-            outputs.clear()
-            egl.makeCurrent(dummySurface)
-            olds.forEach { egl.releaseSurface(it.surface) }
-            egl.makeCurrent(previewEgl ?: dummySurface)
+    /** Stops one destination; [done] runs on the main thread once its file / stream is closed. */
+    fun stopDest(type: DestType, done: (() -> Unit)? = null) {
+        val e = active.remove(type) ?: run { done?.invoke(); return }
+        stopping.add(type)
+        val o = e.output
+        if (o != null) {
+            runOnGlSync {
+                outputs.remove(o)
+                egl.makeCurrent(dummySurface)
+                egl.releaseSurface(o.surface)
+                egl.makeCurrent(previewEgl ?: dummySurface)
+            }
         }
-        val entries = liveEntries
         Thread {
-            olds.forEach { try { it.encoder.stop() } catch (e: Exception) { Log.w(TAG, "enc stop", e) } }
-            audio?.stop()
-            audio = null
-            entries.forEach { try { it.sink.stop() } catch (e: Exception) { Log.w(TAG, "sink stop", e) } }
-            audioSinks.clear()
+            try { o?.encoder?.stop() } catch (ex: Exception) { Log.w(TAG, "enc stop", ex) }
+            audio?.removeSink(e.sink)
+            try { e.sink.stop() } catch (ex: Exception) { Log.w(TAG, "sink stop", ex) }
+            synchronized(audioLock) {
+                if (active.isEmpty()) { audio?.stop(); audio = null }
+            }
             main.post {
-                liveEntries = emptyList()
-                isStopping = false
-                done()
+                stopping.remove(type)
+                done?.invoke()
             }
         }.start()
     }
 
-    val audioError: String? get() = audio?.error
-
-    private class FailedSink(private val msg: String) : MediaSink {
-        override fun onVideoFormat(format: android.media.MediaFormat) {}
-        override fun onAudioFormat(format: android.media.MediaFormat) {}
-        override fun onVideo(buf: ByteBuffer, info: android.media.MediaCodec.BufferInfo) {}
-        override fun onAudio(buf: ByteBuffer, info: android.media.MediaCodec.BufferInfo) {}
-        override fun stop() {}
-        override fun status() = msg
-        override fun hasError() = true
+    fun stopAll(done: () -> Unit) {
+        val types = active.keys.toList()
+        if (types.isEmpty()) { done(); return }
+        var left = types.size
+        types.forEach { t -> stopDest(t) { left--; if (left == 0) done() } }
     }
+
+    fun entry(type: DestType): LiveEntry? = active[type]
+    fun isStopping(type: DestType) = stopping.contains(type)
+
+    val audioError: String? get() = audio?.error
 }

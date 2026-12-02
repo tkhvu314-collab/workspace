@@ -1,18 +1,26 @@
 package com.multistream.cam.ui
 
 import android.Manifest
-import android.content.Intent
+import android.animation.ValueAnimator
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -23,30 +31,70 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.button.MaterialButtonToggleGroup
+import com.google.android.material.chip.Chip
+import com.google.android.material.chip.ChipGroup
+import com.google.android.material.slider.Slider
+import com.google.android.material.switchmaterial.SwitchMaterial
+import com.google.android.material.textfield.TextInputEditText
 import com.multistream.cam.R
+import com.multistream.cam.engine.BITRATE_OPTIONS
 import com.multistream.cam.engine.DestConfig
+import com.multistream.cam.engine.DestType
+import com.multistream.cam.engine.FPS_OPTIONS
+import com.multistream.cam.engine.QUALITIES
 import com.multistream.cam.engine.Settings
+import com.multistream.cam.engine.SinkState
 import com.multistream.cam.engine.StreamEngine
 import com.multistream.cam.engine.StreamService
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var preview: SurfaceView
-    private lateinit var overlay: CropOverlayView
-    private lateinit var timer: TextView
-    private lateinit var statusText: TextView
-    private lateinit var btnLive: MaterialButton
-    private lateinit var btnSettings: MaterialButton
-    private lateinit var btnTrack: MaterialButton
-    private lateinit var btnCenter: MaterialButton
+    private class Card(
+        val root: View, val icon: ImageView, val name: TextView,
+        val detail: TextView, val status: TextView, val check: ImageView,
+    )
 
+    private lateinit var overlay: CropOverlayView
+    private lateinit var livePill: TextView
+    private lateinit var camInfo: TextView
+    private lateinit var btnLive: View
+    private lateinit var liveInner: View
+    private lateinit var liveHalo: View
+    private lateinit var liveLabel: TextView
+    private lateinit var btnTrack: ImageView
+    private lateinit var trackLabel: TextView
+    private lateinit var trackBox: View
+
+    // panel
+    private lateinit var panel: View
+    private lateinit var panelIcon: ImageView
+    private lateinit var panelTitle: TextView
+    private lateinit var panelSubtitle: TextView
+    private lateinit var panelEnabled: SwitchMaterial
+    private lateinit var orientGroup: MaterialButtonToggleGroup
+    private lateinit var qualityGroup: ChipGroup
+    private lateinit var fpsGroup: ChipGroup
+    private lateinit var bitrateSlider: Slider
+    private lateinit var bitrateValue: TextView
+    private lateinit var rtmpFields: View
+    private lateinit var keyField: TextInputEditText
+    private lateinit var urlField: TextInputEditText
+    private lateinit var panelHint: TextView
+    private lateinit var panelLocked: TextView
+    private lateinit var panelAction: MaterialButton
+    private var panelType: DestType? = null
+    private var binding = false
+
+    private val cards = HashMap<DestType, Card>()
     private val ui = Handler(Looper.getMainLooper())
-    private var configs: List<DestConfig> = emptyList()
+    private var configs: MutableMap<DestType, DestConfig> = LinkedHashMap()
     private var resumed = false
+    private var haloAnim: ValueAnimator? = null
 
     private val ticker = object : Runnable {
         override fun run() {
-            updateStatus()
+            refresh()
             ui.postDelayed(this, 500)
         }
     }
@@ -56,6 +104,8 @@ class MainActivity : AppCompatActivity() {
         override fun onDisplayRemoved(id: Int) {}
         override fun onDisplayChanged(id: Int) = updateRotation()
     }
+
+    // ================================================================== lifecycle
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -67,58 +117,55 @@ class MainActivity : AppCompatActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
 
-        preview = findViewById(R.id.preview)
         overlay = findViewById(R.id.overlay)
-        timer = findViewById(R.id.timer)
-        statusText = findViewById(R.id.statusText)
+        livePill = findViewById(R.id.livePill)
+        camInfo = findViewById(R.id.camInfo)
         btnLive = findViewById(R.id.btnLive)
-        btnSettings = findViewById(R.id.btnSettings)
+        liveInner = findViewById(R.id.liveInner)
+        liveHalo = findViewById(R.id.liveHalo)
+        liveLabel = findViewById(R.id.liveLabel)
         btnTrack = findViewById(R.id.btnTrack)
-        btnCenter = findViewById(R.id.btnCenter)
+        trackLabel = findViewById(R.id.trackLabel)
+        trackBox = findViewById(R.id.trackBox)
 
         StreamEngine.init(this)
-        StreamEngine.onError = { msg -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
+        StreamEngine.onError = { msg -> toast(msg) }
+        loadConfigs()
 
-        preview.holder.addCallback(object : SurfaceHolder.Callback {
+        findViewById<SurfaceView>(R.id.preview).holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {}
-            override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) {
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) =
                 StreamEngine.setPreviewSurface(holder.surface, w, h)
-            }
-            override fun surfaceDestroyed(holder: SurfaceHolder) {
-                StreamEngine.setPreviewSurface(null, 0, 0)
-            }
+            override fun surfaceDestroyed(holder: SurfaceHolder) = StreamEngine.setPreviewSurface(null, 0, 0)
         })
 
-        btnSettings.setOnClickListener {
-            if (!StreamEngine.isLive) startActivity(Intent(this, SettingsActivity::class.java))
-        }
+        buildCards()
+        setupPanel()
+
         btnLive.setOnClickListener { onLiveClicked() }
         btnTrack.setOnClickListener {
-            StreamEngine.crop.autoTrack = !StreamEngine.crop.autoTrack
-            if (StreamEngine.crop.autoTrack) {
-                StreamEngine.crop.targetX = Float.NaN
-                StreamEngine.crop.targetY = Float.NaN
-                Toast.makeText(this, "המסגרת תעקוב אחרי הפנים של מי שמצולם", Toast.LENGTH_SHORT).show()
+            val c = StreamEngine.crop
+            c.autoTrack = !c.autoTrack
+            if (c.autoTrack) {
+                c.targetX = Float.NaN; c.targetY = Float.NaN
+                toast("המסגרת תעקוב אחרי הפנים של מי שמצולם")
             }
-            updateButtons()
+            refresh()
         }
-        btnCenter.setOnClickListener {
+        findViewById<View>(R.id.btnCenter).setOnClickListener {
             StreamEngine.crop.apply { autoTrack = false; centerX = 0.5f; centerY = 0.5f; scale = 1f }
-            updateButtons()
+            refresh()
         }
         overlay.onUserMoved = {
-            if (StreamEngine.crop.autoTrack) {
-                StreamEngine.crop.autoTrack = false
-                updateButtons()
-            }
+            if (StreamEngine.crop.autoTrack) { StreamEngine.crop.autoTrack = false; refresh() }
         }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (StreamEngine.isLive) {
-                    Toast.makeText(this@MainActivity, "השידור פעיל – לחץ עצור לפני יציאה", Toast.LENGTH_SHORT).show()
-                } else {
-                    finish()
+                when {
+                    panelType != null -> closePanel()
+                    StreamEngine.isLive -> toast("השידור פעיל – עצור לפני יציאה")
+                    else -> finish()
                 }
             }
         })
@@ -127,11 +174,9 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
-        configs = Settings.loadAll(this)
         getSystemService(DisplayManager::class.java).registerDisplayListener(displayListener, ui)
         updateRotation()
-        if (hasPermissions()) StreamEngine.startCamera(configs) else requestPermissions()
-        updateButtons()
+        if (hasPermissions()) restartCameraIfIdle() else requestPermissions(neededPermissions(), 1)
         ui.post(ticker)
     }
 
@@ -143,13 +188,22 @@ class MainActivity : AppCompatActivity() {
         if (!StreamEngine.isLive && !StreamEngine.isStopping) StreamEngine.stopCamera()
     }
 
+    private fun loadConfigs() {
+        configs.clear()
+        Settings.loadAll(this).forEach { configs[it.type] = it }
+    }
+
+    private fun restartCameraIfIdle() {
+        if (!StreamEngine.isLive && hasPermissions()) StreamEngine.startCamera(configs.values.toList())
+    }
+
     @Suppress("DEPRECATION")
     private fun updateRotation() {
         val deg = windowManager.defaultDisplay.rotation * 90
         StreamEngine.rotation = (360 - deg) % 360
     }
 
-    // ------------------------------------------------------------------ permissions
+    // ================================================================== permissions
 
     private fun neededPermissions(): Array<String> {
         val p = arrayListOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
@@ -162,95 +216,420 @@ class MainActivity : AppCompatActivity() {
         ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
     }
 
-    private fun requestPermissions() {
-        requestPermissions(neededPermissions(), 1)
-    }
-
     @Deprecated("Deprecated in Java")
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (hasPermissions()) {
-            if (resumed) StreamEngine.startCamera(configs)
-        } else {
-            Toast.makeText(this, "צריך הרשאה למצלמה ולמיקרופון", Toast.LENGTH_LONG).show()
+            if (resumed) restartCameraIfIdle()
+        } else toast("צריך הרשאה למצלמה ולמיקרופון")
+    }
+
+    // ================================================================== destination cards
+
+    private fun buildCards() {
+        val column = findViewById<LinearLayout>(R.id.destColumn)
+        for (t in DestType.entries) {
+            val v = layoutInflater.inflate(R.layout.item_dest_card, column, false)
+            column.addView(v)
+            val card = Card(
+                v, v.findViewById(R.id.icon), v.findViewById(R.id.name),
+                v.findViewById(R.id.detail), v.findViewById(R.id.status), v.findViewById(R.id.check),
+            )
+            card.icon.setImageResource(iconFor(t))
+            card.name.text = t.label
+            v.setOnClickListener { if (panelType == t) closePanel() else openPanel(t) }
+            card.check.setOnClickListener {
+                val c = configs[t]!!
+                updateConfig(c.copy(enabled = !c.enabled))
+            }
+            cards[t] = card
         }
     }
 
-    // ------------------------------------------------------------------ live
+    private fun refreshCards() {
+        val now = SystemClock.elapsedRealtime()
+        for ((t, card) in cards) {
+            val c = configs[t] ?: continue
+            val e = StreamEngine.entry(t)
+            card.detail.text = shortDetail(c)
+            card.check.setImageResource(if (c.enabled) R.drawable.ic_check else 0)
+            card.check.setBackgroundResource(if (c.enabled) R.drawable.bg_check_on else R.drawable.bg_check_off)
+
+            val (text, color) = when {
+                StreamEngine.isStopping(t) -> "שומר..." to AMBER
+                e != null -> when (e.sink.state()) {
+                    SinkState.ACTIVE -> {
+                        val tag = if (t.isRtmp) "● LIVE" else "● REC"
+                        "$tag ${duration(now - e.startMs)} • ${e.sink.status()}" to LIVE_RED
+                    }
+                    SinkState.STARTING -> (if (t.isRtmp) "◌ מתחבר..." else "◌ מתכונן...") to AMBER
+                    SinkState.ERROR -> "⚠ ${e.sink.status()}" to AMBER
+                }
+                t.isRtmp && c.key.isBlank() && t != DestType.CUSTOM -> "⚠ חסר מפתח שידור – לחץ" to AMBER
+                c.enabled -> "✓ נבחר" to READY_GREEN
+                else -> "כבוי" to Color.argb(140, 255, 255, 255)
+            }
+            card.status.text = text
+            card.status.setTextColor(color)
+
+            val bg = GradientDrawable().apply {
+                cornerRadius = dp(18f)
+                setColor(if (e != null) Color.argb(200, 40, 10, 16) else Color.argb(184, 19, 19, 24))
+                val strokeColor = when {
+                    e != null && e.sink.state() == SinkState.ACTIVE -> LIVE_RED
+                    panelType == t -> Color.WHITE
+                    c.enabled -> Color.argb(110, 255, 255, 255)
+                    else -> Color.argb(40, 255, 255, 255)
+                }
+                setStroke(dp(if (e != null || panelType == t) 2f else 1f).toInt(), strokeColor)
+            }
+            card.root.background = bg
+            card.root.alpha = if (c.enabled || e != null || panelType == t) 1f else 0.6f
+        }
+    }
+
+    // ================================================================== panel
+
+    private fun setupPanel() {
+        panel = findViewById(R.id.panel)
+        panelIcon = panel.findViewById(R.id.panelIcon)
+        panelTitle = panel.findViewById(R.id.panelTitle)
+        panelSubtitle = panel.findViewById(R.id.panelSubtitle)
+        panelEnabled = panel.findViewById(R.id.panelEnabled)
+        orientGroup = panel.findViewById(R.id.orientGroup)
+        qualityGroup = panel.findViewById(R.id.qualityGroup)
+        fpsGroup = panel.findViewById(R.id.fpsGroup)
+        bitrateSlider = panel.findViewById(R.id.bitrateSlider)
+        bitrateValue = panel.findViewById(R.id.bitrateValue)
+        rtmpFields = panel.findViewById(R.id.rtmpFields)
+        keyField = panel.findViewById(R.id.keyField)
+        urlField = panel.findViewById(R.id.urlField)
+        panelHint = panel.findViewById(R.id.panelHint)
+        panelLocked = panel.findViewById(R.id.panelLocked)
+        panelAction = panel.findViewById(R.id.panelAction)
+
+        QUALITIES.forEachIndexed { i, q ->
+            qualityGroup.addView(makeChip(1000 + i, when (q) { 2160 -> "4K"; 1440 -> "2K"; else -> "${q}p" }))
+        }
+        FPS_OPTIONS.forEachIndexed { i, f -> fpsGroup.addView(makeChip(2000 + i, "$f")) }
+        bitrateSlider.valueTo = (BITRATE_OPTIONS.size - 1).toFloat()
+
+        panel.findViewById<View>(R.id.panelClose).setOnClickListener { closePanel() }
+        panelEnabled.setOnCheckedChangeListener { _, on -> edit { it.copy(enabled = on) } }
+        orientGroup.addOnButtonCheckedListener { _, id, checked ->
+            if (checked) edit { it.copy(portrait = id == R.id.optPortrait) }
+        }
+        qualityGroup.setOnCheckedStateChangeListener { _, ids ->
+            ids.firstOrNull()?.let { id -> edit { it.copy(quality = QUALITIES[id - 1000]) } }
+        }
+        fpsGroup.setOnCheckedStateChangeListener { _, ids ->
+            ids.firstOrNull()?.let { id -> edit { it.copy(fps = FPS_OPTIONS[id - 2000]) } }
+        }
+        bitrateSlider.addOnChangeListener { _, v, fromUser ->
+            if (fromUser) edit { it.copy(bitrateMbps = BITRATE_OPTIONS[v.toInt()]) }
+        }
+        val tw = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                edit { it.copy(key = keyField.text?.toString() ?: "", url = urlField.text?.toString() ?: "") }
+            }
+        }
+        keyField.addTextChangedListener(tw)
+        urlField.addTextChangedListener(tw)
+        panelAction.setOnClickListener { onPanelAction() }
+    }
+
+    private fun makeChip(id: Int, label: String): Chip = Chip(this).apply {
+        this.id = id
+        text = label
+        isCheckable = true
+        isCheckedIconVisible = false
+        setTextColor(Color.WHITE)
+        chipBackgroundColor = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(ACCENT, Color.argb(40, 255, 255, 255))
+        )
+        chipStrokeWidth = 0f
+        textSize = 13f
+    }
+
+    private fun openPanel(t: DestType) {
+        val wasOpen = panelType != null
+        panelType = t
+        bindPanel()
+        if (!wasOpen) {
+            panel.visibility = View.VISIBLE
+            val dir = if (panel.layoutDirection == View.LAYOUT_DIRECTION_RTL) 1 else -1
+            panel.translationX = dir * dp(360f)
+            panel.alpha = 0f
+            panel.animate().translationX(0f).alpha(1f).setDuration(220)
+                .setInterpolator(DecelerateInterpolator()).start()
+        }
+        refresh()
+    }
+
+    private fun closePanel() {
+        if (panelType == null) return
+        panelType = null
+        currentFocus?.clearFocus()
+        val dir = if (panel.layoutDirection == View.LAYOUT_DIRECTION_RTL) 1 else -1
+        panel.animate().translationX(dir * dp(360f)).alpha(0f).setDuration(180)
+            .withEndAction { panel.visibility = View.GONE }.start()
+        refresh()
+    }
+
+    /** Fills the panel from the config without triggering change listeners. */
+    private fun bindPanel() {
+        val t = panelType ?: return
+        val c = configs[t] ?: return
+        binding = true
+        panelIcon.setImageResource(iconFor(t))
+        panelTitle.text = t.label
+        panelEnabled.isChecked = c.enabled
+        orientGroup.check(if (c.portrait) R.id.optPortrait else R.id.optLandscape)
+        qualityGroup.check(1000 + QUALITIES.indexOf(c.quality).coerceAtLeast(0))
+        fpsGroup.check(2000 + FPS_OPTIONS.indexOf(c.fps).coerceAtLeast(0))
+        bitrateSlider.value = BITRATE_OPTIONS.indexOf(c.bitrateMbps).coerceAtLeast(0).toFloat()
+        rtmpFields.visibility = if (t.isRtmp) View.VISIBLE else View.GONE
+        if (keyField.text?.toString() != c.key) keyField.setText(c.key)
+        if (urlField.text?.toString() != c.url) urlField.setText(c.url)
+        panelHint.text = hintFor(t)
+        binding = false
+        updatePanelState()
+    }
+
+    /** Parts of the panel that change while live (lock, action button, summary). */
+    private fun updatePanelState() {
+        val t = panelType ?: return
+        val c = configs[t] ?: return
+        val active = StreamEngine.entry(t) != null
+        val stopping = StreamEngine.isStopping(t)
+        panelSubtitle.text = "${c.width}x${c.height} • ${c.fps}fps • ${"%.1f".format(c.bitrate / 1e6)} Mbps"
+        bitrateValue.text = if (c.bitrateMbps == 0) "אוטומטי (${"%.1f".format(c.bitrate / 1e6)} Mbps)" else "${c.bitrateMbps} Mbps"
+        val editable = !active && !stopping
+        listOf<View>(orientGroup, qualityGroup, fpsGroup, bitrateSlider, keyField, urlField).forEach {
+            setEnabledDeep(it, editable)
+        }
+        panelLocked.visibility = if (active) View.VISIBLE else View.GONE
+
+        val verb = if (t.isRtmp) "שדר" else "הקלט"
+        when {
+            stopping -> {
+                panelAction.text = "שומר..."
+                panelAction.isEnabled = false
+            }
+            active -> {
+                panelAction.isEnabled = true
+                panelAction.text = if (t.isRtmp) "עצור שידור ל${shortName(t)}" else "עצור הקלטה"
+                panelAction.setIconResource(R.drawable.ic_stop)
+                panelAction.backgroundTintList = ColorStateList.valueOf(Color.rgb(70, 70, 78))
+            }
+            else -> {
+                panelAction.isEnabled = true
+                panelAction.text = if (StreamEngine.isLive) "$verb גם ל${shortName(t)} עכשיו" else "$verb רק ל${shortName(t)}"
+                if (!t.isRtmp) panelAction.text = if (StreamEngine.isLive) "התחל הקלטה עכשיו" else "הקלט רק לטלפון"
+                panelAction.setIconResource(R.drawable.ic_play)
+                panelAction.backgroundTintList = ColorStateList.valueOf(ACCENT)
+            }
+        }
+    }
+
+    private fun setEnabledDeep(v: View, on: Boolean) {
+        v.isEnabled = on
+        v.alpha = if (on) 1f else 0.45f
+        if (v is android.view.ViewGroup) for (i in 0 until v.childCount) v.getChildAt(i).isEnabled = on
+    }
+
+    private fun edit(f: (DestConfig) -> DestConfig) {
+        if (binding) return
+        val t = panelType ?: return
+        val c = configs[t] ?: return
+        updateConfig(f(c))
+    }
+
+    private fun updateConfig(c: DestConfig) {
+        configs[c.type] = c
+        Settings.save(this, c)
+        if (panelType == c.type) {
+            binding = true
+            panelEnabled.isChecked = c.enabled
+            binding = false
+            updatePanelState()
+        }
+        restartCameraIfIdle()
+        refresh()
+    }
+
+    private fun onPanelAction() {
+        val t = panelType ?: return
+        if (StreamEngine.entry(t) != null) {
+            StreamEngine.stopDest(t) { afterStop() }
+            refresh()
+            return
+        }
+        if (!hasPermissions()) { requestPermissions(neededPermissions(), 1); return }
+        val c = configs[t]!!
+        if (!c.enabled) updateConfig(c.copy(enabled = true))
+        restartCameraIfIdle()
+        StreamService.start(this)
+        if (!StreamEngine.startDest(configs[t]!!) && !StreamEngine.isLive) StreamService.stop(this)
+        refresh()
+    }
+
+    // ================================================================== big live button
 
     private fun onLiveClicked() {
-        if (StreamEngine.isStopping) return
         if (StreamEngine.isLive) {
             AlertDialog.Builder(this)
-                .setMessage("לעצור את השידור וההקלטה?")
-                .setPositiveButton("עצור") { _, _ -> stopLive() }
+                .setTitle("לעצור הכל?")
+                .setMessage("כל השידורים וההקלטה ייעצרו.")
+                .setPositiveButton("עצור") { _, _ ->
+                    StreamEngine.stopAll { afterStop() }
+                    refresh()
+                }
                 .setNegativeButton("ביטול", null)
                 .show()
             return
         }
-        if (!hasPermissions()) { requestPermissions(); return }
-        configs = Settings.loadAll(this)
-        StreamEngine.startCamera(configs)
-        StreamService.start(this)
-        if (!StreamEngine.startLive(configs)) {
-            StreamService.stop(this)
+        if (StreamEngine.isStopping) return
+        if (!hasPermissions()) { requestPermissions(neededPermissions(), 1); return }
+        val enabled = configs.values.filter { it.enabled }
+        if (enabled.isEmpty()) {
+            toast("בחר לפחות יעד אחד (סמן ✓ על כרטיס)")
+            return
         }
-        updateButtons()
+        restartCameraIfIdle()
+        StreamService.start(this)
+        var ok = 0
+        for (c in enabled) if (StreamEngine.startDest(c)) ok++
+        if (ok == 0) StreamService.stop(this)
+        refresh()
     }
 
-    private fun stopLive() {
-        btnLive.isEnabled = false
-        btnLive.text = "שומר..."
-        StreamEngine.stopLive {
+    private fun afterStop() {
+        if (!StreamEngine.isLive && !StreamEngine.isStopping) {
             StreamService.stop(this)
-            btnLive.isEnabled = true
-            updateButtons()
-            if (configs.any { it.enabled && !it.type.isRtmp }) {
-                Toast.makeText(this, "הסרטון נשמר בגלריה (Movies/MultiStreamCam)", Toast.LENGTH_LONG).show()
-            }
             if (!resumed) StreamEngine.stopCamera()
         }
+        if (!StreamEngine.isLive) toastIfRecorded()
+        refresh()
     }
 
-    // ------------------------------------------------------------------ UI
-
-    private fun updateButtons() {
-        val live = StreamEngine.isLive
-        if (!StreamEngine.isStopping) btnLive.text = getString(if (live) R.string.stop else R.string.go_live)
-        btnLive.setBackgroundColor(if (live) 0xFF555555.toInt() else 0xFFD32F2F.toInt())
-        btnSettings.isEnabled = !live
-        btnSettings.alpha = if (live) 0.4f else 1f
-        val portraits = configs.filter { it.enabled && it.portrait }
-        val hasPortrait = portraits.isNotEmpty()
-        overlay.showCrop = hasPortrait
-        overlay.labels = "לאורך: " + portraits.joinToString(", ") { it.type.label }
-        btnTrack.visibility = if (hasPortrait) View.VISIBLE else View.GONE
-        btnCenter.visibility = if (hasPortrait) View.VISIBLE else View.GONE
-        btnTrack.text = getString(if (StreamEngine.crop.autoTrack) R.string.tracking_on else R.string.tracking_off)
-        btnTrack.setBackgroundColor(if (StreamEngine.crop.autoTrack) 0xCC2E7D32.toInt() else 0xCC333333.toInt())
-    }
-
-    private fun updateStatus() {
-        val sb = StringBuilder()
-        if (StreamEngine.isLive) {
-            val sec = (SystemClock.elapsedRealtime() - StreamEngine.liveStartMs) / 1000
-            timer.text = "🔴 %02d:%02d:%02d".format(sec / 3600, (sec / 60) % 60, sec % 60)
-            for (e in StreamEngine.liveEntries) {
-                val mark = if (e.sink.hasError()) "⚠ " else ""
-                sb.append(mark).append(e.cfg.type.label).append(": ").append(e.sink.status()).append('\n')
-            }
-            StreamEngine.audioError?.let { sb.append("⚠ ").append(it).append('\n') }
-        } else {
-            val size = StreamEngine.cameraSize
-            timer.text = if (size != null) "מצלמה ${size.width}x${size.height} • ${StreamEngine.cameraFps}fps" else "מצלמה..."
-            val enabled = configs.filter { it.enabled }
-            if (enabled.isEmpty()) sb.append("לא נבחרו יעדים – לחץ הגדרות")
-            for (c in enabled) {
-                sb.append(c.type.label).append(": ").append(c.summary())
-                if (c.type.isRtmp && c.key.isBlank() && c.type.name != "CUSTOM") sb.append(" ⚠ חסר מפתח")
-                sb.append('\n')
-            }
+    private var lastRecordToastMs = 0L
+    private fun toastIfRecorded() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastRecordToastMs > 3000 && configs[DestType.RECORD]?.enabled == true) {
+            lastRecordToastMs = now
+            toast("הסרטון נשמר בגלריה (Movies/MultiStreamCam)")
         }
-        statusText.text = sb.toString().trimEnd()
+    }
+
+    // ================================================================== refresh
+
+    private fun refresh() {
+        val live = StreamEngine.isLive
+        // top bar
+        if (live) {
+            livePill.visibility = View.VISIBLE
+            livePill.text = "LIVE  ${duration(SystemClock.elapsedRealtime() - StreamEngine.liveStartMs)}"
+        } else livePill.visibility = View.GONE
+        val size = StreamEngine.cameraSize
+        val audioErr = StreamEngine.audioError
+        camInfo.text = when {
+            audioErr != null -> "⚠ $audioErr"
+            size != null -> "📷 ${resLabel(size.height)} • ${StreamEngine.cameraFps}fps"
+            else -> "📷 ..."
+        }
+
+        // live button
+        liveInner.setBackgroundResource(if (live) R.drawable.live_inner_stop else R.drawable.live_inner_idle)
+        val innerSize = dp(if (live) 34f else 58f).toInt()
+        liveInner.layoutParams = liveInner.layoutParams.apply { width = innerSize; height = innerSize }
+        liveLabel.text = when {
+            StreamEngine.isStopping && !live -> "שומר..."
+            live -> "עצור הכל"
+            else -> "שדר"
+        }
+        if (live && haloAnim == null) {
+            haloAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 1400
+                repeatCount = ValueAnimator.INFINITE
+                addUpdateListener {
+                    val f = it.animatedValue as Float
+                    liveHalo.scaleX = 1f + f * 0.45f
+                    liveHalo.scaleY = 1f + f * 0.45f
+                    liveHalo.alpha = 0.8f * (1f - f)
+                }
+                start()
+            }
+        } else if (!live && haloAnim != null) {
+            haloAnim?.cancel(); haloAnim = null
+            liveHalo.alpha = 0f
+        }
+
+        // vertical crop + tracking
+        val portraitNames = DestType.entries.filter { t ->
+            val e = StreamEngine.entry(t)
+            if (e != null) e.cfg.portrait else configs[t]?.let { it.enabled && it.portrait } == true
+        }.map { shortName(it) }
+        overlay.showCrop = portraitNames.isNotEmpty()
+        overlay.labels = "לאורך: " + portraitNames.joinToString(" + ")
+        trackBox.visibility = if (portraitNames.isNotEmpty()) View.VISIBLE else View.GONE
+        val tracking = StreamEngine.crop.autoTrack
+        btnTrack.setBackgroundResource(if (tracking) R.drawable.bg_round_btn_on else R.drawable.bg_round_btn)
+        trackLabel.text = if (tracking) "מעקב פועל" else "מעקב"
+
+        refreshCards()
+        updatePanelState()
+    }
+
+    // ================================================================== helpers
+
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+    private fun dp(v: Float) = v * resources.displayMetrics.density
+
+    private fun duration(ms: Long): String {
+        val s = ms / 1000
+        return "%02d:%02d:%02d".format(s / 3600, (s / 60) % 60, s % 60)
+    }
+
+    private fun resLabel(shortSide: Int) = when {
+        shortSide >= 2160 -> "4K"
+        shortSide >= 1440 -> "2K"
+        else -> "${shortSide}p"
+    }
+
+    private fun shortDetail(c: DestConfig): String {
+        val o = if (c.portrait) "▯ לאורך" else "▭ לרוחב"
+        return "$o • ${resLabel(c.quality)} • ${c.fps}"
+    }
+
+    private fun shortName(t: DestType) = when (t) {
+        DestType.RECORD -> "טלפון"
+        DestType.FACEBOOK -> "פייסבוק"
+        DestType.YOUTUBE -> "יוטיוב"
+        DestType.CUSTOM -> "RTMP"
+    }
+
+    private fun iconFor(t: DestType) = when (t) {
+        DestType.RECORD -> R.drawable.ic_dest_record
+        DestType.FACEBOOK -> R.drawable.ic_dest_facebook
+        DestType.YOUTUBE -> R.drawable.ic_dest_youtube
+        DestType.CUSTOM -> R.drawable.ic_dest_custom
+    }
+
+    private fun hintFor(t: DestType) = when (t) {
+        DestType.RECORD -> "נשמר בגלריה בתיקייה Movies/MultiStreamCam. לסרטון ליוטיוב מומלץ 4K לרוחב."
+        DestType.FACEBOOK -> "איפה מוצאים מפתח: פייסבוק ← Live Producer ← \"תוכנת שידור\" ← העתק Stream key. פייסבוק תומך עד 1080p."
+        DestType.YOUTUBE -> "איפה מוצאים מפתח: YouTube Studio ← \"שידור חי\" ← Stream ← העתק מפתח שידור. יוטיוב תומך עד 4K."
+        DestType.CUSTOM -> "כל שרת RTMP / RTMPS (למשל Twitch). אפשר להדביק כתובת מלאה כולל המפתח בשדה הכתובת."
+    }
+
+    companion object {
+        private val ACCENT = Color.rgb(0xFF, 0x2D, 0x55)
+        private val LIVE_RED = Color.rgb(0xFF, 0x45, 0x6A)
+        private val AMBER = Color.rgb(0xFF, 0xC1, 0x07)
+        private val READY_GREEN = Color.rgb(0x69, 0xF0, 0xAE)
     }
 }

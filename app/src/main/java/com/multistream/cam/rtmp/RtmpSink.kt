@@ -5,6 +5,7 @@ import android.media.MediaFormat
 import android.util.Log
 import com.multistream.cam.engine.DestConfig
 import com.multistream.cam.engine.MediaSink
+import com.multistream.cam.engine.SinkState
 import com.multistream.cam.engine.VideoEncoder
 import java.net.UnknownHostException
 import java.nio.ByteBuffer
@@ -166,7 +167,7 @@ class RtmpSink(private val cfg: DestConfig) : MediaSink {
         dropUntilKey = false
         publishing = true
         encoder?.requestKeyFrame()
-        state = "● בשידור חי"
+        state = "LIVE"
 
         var baseUs = -1L
         var lastVideoMs = -1L
@@ -256,11 +257,16 @@ class RtmpSink(private val cfg: DestConfig) : MediaSink {
         if (!publishing) return state
         val mbps = "%.1f".format(kbps / 1000.0)
         val reduced = if (targetBitrate < maxBitrate * 0.95) " ↓" else ""
-        val drops = if (droppedFrames > 0) " • נשמטו $droppedFrames" else ""
-        return "$state • ${mbps}Mbps$reduced$drops"
+        return "${mbps} Mbps$reduced"
     }
 
     override fun hasError(): Boolean = error != null && !publishing
+
+    override fun state(): SinkState = when {
+        publishing -> SinkState.ACTIVE
+        error != null -> SinkState.ERROR
+        else -> SinkState.STARTING
+    }
 
     private fun sleep(ms: Long) {
         try { Thread.sleep(ms) } catch (_: InterruptedException) {}
