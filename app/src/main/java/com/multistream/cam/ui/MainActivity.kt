@@ -278,7 +278,7 @@ class MainActivity : AppCompatActivity() {
                     SinkState.STARTING -> (if (t.isRtmp) "◌ מתחבר..." else "◌ מתכונן...") to AMBER
                     SinkState.ERROR -> "⚠ ${e.sink.status()}" to AMBER
                 }
-                t.isRtmp && c.key.isBlank() && t != DestType.CUSTOM -> "⚠ חסר מפתח שידור – לחץ" to AMBER
+                t.isRtmp && c.key.isBlank() && t != DestType.CUSTOM -> "⚠ חסר מפתח" to AMBER
                 c.enabled -> "✓ נבחר" to READY_GREEN
                 else -> "כבוי" to Color.argb(140, 255, 255, 255)
             }
@@ -650,8 +650,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun shortDetail(c: DestConfig): String {
-        val o = if (c.portrait) "▯ לאורך" else "▭ לרוחב"
-        return "$o • ${resLabel(c.quality)} • ${c.fps}"
+        val o = if (c.portrait) "9:16" else "16:9"
+        return "$o · ${resLabel(c.quality)} · ${c.fps}fps"
     }
 
     private fun shortName(t: DestType) = when (t) {

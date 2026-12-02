@@ -71,7 +71,7 @@ class CropOverlayView @JvmOverloads constructor(
         }
         canvas.drawRect(left, top, right, bottom, if (crop.autoTrack) autoBorder else border)
         val label = if (crop.autoTrack) "$labels • מעקב אוטומטי" else labels
-        canvas.drawText(label, (left + right) / 2, top + text.textSize * 1.6f, text)
+        canvas.drawText(label, (left + right) / 2, top + 64f * resources.displayMetrics.density, text)
         // Keep animating while visible so tracking movement is shown smoothly.
         postInvalidateOnAnimation()
     }
