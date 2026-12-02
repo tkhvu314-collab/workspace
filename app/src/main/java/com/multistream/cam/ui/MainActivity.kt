@@ -154,6 +154,8 @@ class MainActivity : AppCompatActivity() {
 
         buildCards()
         setupPanel()
+        findViewById<View>(R.id.btnHelp).setOnClickListener { GuideActivity.open(this) }
+        GuideActivity.showOnFirstRun(this)
 
         btnLive.setOnClickListener { onLiveClicked() }
         btnTrack.setOnClickListener {
@@ -351,6 +353,9 @@ class MainActivity : AppCompatActivity() {
         keyField.addTextChangedListener(tw)
         urlField.addTextChangedListener(tw)
         panelAction.setOnClickListener { onPanelAction() }
+        panel.findViewById<View>(R.id.panelHelp).setOnClickListener {
+            panelType?.let { GuideActivity.open(this, it.key) }
+        }
     }
 
     private fun makeChip(id: Int, label: String): Chip = Chip(this).apply {
@@ -405,6 +410,7 @@ class MainActivity : AppCompatActivity() {
         fpsGroup.check(2000 + FPS_OPTIONS.indexOf(c.fps).coerceAtLeast(0))
         bitrateSlider.value = BITRATE_OPTIONS.indexOf(c.bitrateMbps).coerceAtLeast(0).toFloat()
         rtmpFields.visibility = if (t.isRtmp) View.VISIBLE else View.GONE
+        panel.findViewById<View>(R.id.panelHelp).visibility = if (t.isRtmp) View.VISIBLE else View.GONE
         if (keyField.text?.toString() != c.key) keyField.setText(c.key)
         if (urlField.text?.toString() != c.url) urlField.setText(c.url)
         panelHint.text = hintFor(t)
