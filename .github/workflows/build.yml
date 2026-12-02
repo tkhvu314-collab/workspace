@@ -20,7 +20,19 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Check signing password
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          if [ -z "$SIGNING_PASSWORD" ]; then
+            echo "::warning::SIGNING_PASSWORD secret missing - building with a temporary key (updates will need uninstall)"
+          else
+            echo "::notice::Signing with the permanent key"
+          fi
+
       - name: Build
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
           chmod +x gradlew
           set -o pipefail
