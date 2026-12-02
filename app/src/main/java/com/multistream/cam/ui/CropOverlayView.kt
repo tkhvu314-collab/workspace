@@ -24,6 +24,8 @@ class CropOverlayView @JvmOverloads constructor(
         set(v) { field = v; invalidate() }
     var labels: String = ""
     var onUserMoved: (() -> Unit)? = null
+    /** Pinch: called with the scale factor (> 1 = zoom in). */
+    var onPinch: ((Float) -> Unit)? = null
 
     private val crop get() = StreamEngine.crop
     private val r = RectF()
@@ -45,9 +47,7 @@ class CropOverlayView @JvmOverloads constructor(
 
     private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(d: ScaleGestureDetector): Boolean {
-            crop.scale = (crop.scale / d.scaleFactor).coerceIn(0.35f, 1f)
-            crop.clamp()
-            onUserMoved?.invoke()
+            onPinch?.invoke(d.scaleFactor)
             return true
         }
     })
@@ -78,8 +78,8 @@ class CropOverlayView @JvmOverloads constructor(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        if (!showCrop) return false
         scaleDetector.onTouchEvent(e)
+        if (!showCrop) return true
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 lastX = e.x; lastY = e.y; dragging = true

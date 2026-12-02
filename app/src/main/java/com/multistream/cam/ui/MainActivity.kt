@@ -71,6 +71,12 @@ class MainActivity : AppCompatActivity() {
     private var monitorKey = ""
     private val monitorViews = LinkedHashMap<DestType, MonitorView>()
     private val enlarged = HashSet<DestType>()
+    private lateinit var zoomMode: TextView
+    private lateinit var zoomPresets: LinearLayout
+    /** false = zoom the camera (everything), true = zoom only the vertical frame. */
+    private var zoomCropOnly = false
+    private var zoomKey = ""
+    private var zoomValues = floatArrayOf()
 
     // panel
     private lateinit var panel: View
@@ -171,6 +177,14 @@ class MainActivity : AppCompatActivity() {
             StreamEngine.crop.apply { autoTrack = false; centerX = 0.5f; centerY = 0.5f; scale = 1f }
             refresh()
         }
+        zoomMode = findViewById(R.id.zoomMode)
+        zoomPresets = findViewById(R.id.zoomPresets)
+        zoomMode.setOnClickListener {
+            zoomCropOnly = !zoomCropOnly
+            toast(if (zoomCropOnly) "זום רק על המסגרת לאורך" else "זום על הכל – כל היעדים")
+            refreshZoom()
+        }
+        overlay.onPinch = { f -> setZoom(currentZoom() * f) }
         overlay.onUserMoved = {
             if (StreamEngine.crop.autoTrack) { StreamEngine.crop.autoTrack = false; refresh() }
         }
@@ -636,7 +650,82 @@ class MainActivity : AppCompatActivity() {
 
         refreshCards()
         refreshMonitors()
+        refreshZoom()
         updatePanelState()
+    }
+
+    // ================================================================== zoom
+
+    private fun currentZoom(): Float =
+        if (zoomCropOnly) 1f / StreamEngine.crop.scale else StreamEngine.zoom
+
+    private fun setZoom(z: Float) {
+        if (zoomCropOnly) {
+            StreamEngine.crop.scale = (1f / z).coerceIn(MIN_CROP_SCALE, 1f)
+            StreamEngine.crop.clamp()
+        } else {
+            StreamEngine.setZoom(z)
+        }
+        refreshZoom()
+    }
+
+    private fun refreshZoom() {
+        val hasPortrait = overlay.showCrop
+        if (!hasPortrait) zoomCropOnly = false
+        zoomMode.visibility = if (hasPortrait) View.VISIBLE else View.GONE
+        zoomMode.text = if (zoomCropOnly) "🔍 רק לאורך" else "🔍 הכל"
+        zoomMode.setTextColor(if (zoomCropOnly) Color.rgb(0x69, 0xF0, 0xAE) else Color.WHITE)
+
+        val values = if (zoomCropOnly) {
+            floatArrayOf(1f, 1.5f, 2f, 1f / MIN_CROP_SCALE)
+        } else {
+            val min = StreamEngine.zoomMin
+            val max = StreamEngine.zoomMax
+            val list = ArrayList<Float>()
+            if (min < 0.95f) list += min
+            list += 1f
+            for (p in floatArrayOf(2f, 4f, 8f)) if (p <= max + 0.01f) list += p
+            if (list.size == 1 && max > 1.2f) list += max
+            list.toFloatArray()
+        }
+        val key = values.joinToString() + zoomCropOnly
+        if (key != zoomKey) {
+            zoomKey = key
+            zoomValues = values
+            zoomPresets.removeAllViews()
+            for (v in values) {
+                val tv = TextView(this).apply {
+                    gravity = android.view.Gravity.CENTER
+                    textSize = 12f
+                    typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
+                    minWidth = dp(38f).toInt()
+                    setPadding(dp(6f).toInt(), 0, dp(6f).toInt(), 0)
+                    setOnClickListener { setZoom(v) }
+                }
+                zoomPresets.addView(tv, LinearLayout.LayoutParams(-2, dp(34f).toInt()).apply {
+                    marginStart = dp(2f).toInt(); marginEnd = dp(2f).toInt()
+                })
+            }
+        }
+        // Highlight the preset we are at (or just passed), showing the exact value on it.
+        val z = currentZoom()
+        var sel = 0
+        for (i in zoomValues.indices) if (zoomValues[i] <= z + 0.04f) sel = i
+        for (i in zoomValues.indices) {
+            val tv = zoomPresets.getChildAt(i) as TextView
+            val selected = i == sel
+            val shown = if (selected) z else zoomValues[i]
+            tv.text = zoomLabel(shown)
+            tv.setTextColor(if (selected) Color.BLACK else Color.WHITE)
+            tv.background = if (selected) GradientDrawable().apply {
+                cornerRadius = dp(17f); setColor(Color.rgb(0xFF, 0xD5, 0x4F))
+            } else null
+        }
+    }
+
+    private fun zoomLabel(z: Float): String {
+        val r = Math.round(z * 10) / 10f
+        return if (r == r.toInt().toFloat()) "${r.toInt()}x" else "${r}x"
     }
 
     /** One live window per selected / active destination, showing exactly what it receives. */
@@ -717,6 +806,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
+        private const val MIN_CROP_SCALE = 0.35f
         private val ACCENT = Color.rgb(0xFF, 0x2D, 0x55)
         private val LIVE_RED = Color.rgb(0xFF, 0x45, 0x6A)
         private val AMBER = Color.rgb(0xFF, 0xC1, 0x07)

@@ -71,6 +71,17 @@ object StreamEngine {
     private lateinit var camHandler: Handler
     private var camera: CameraDevice? = null
     private var session: CameraCaptureSession? = null
+    private var request: CaptureRequest.Builder? = null
+    private var useZoomRatio = false
+    private var activeArray: android.graphics.Rect? = null
+
+    /** Camera zoom (affects every destination). */
+    @Volatile var zoom = 1f
+        private set
+    @Volatile var zoomMin = 1f
+        private set
+    @Volatile var zoomMax = 1f
+        private set
     private var camKey: String? = null
     private var realtimeTimestamps = false
     @Volatile var cameraSize: Size? = null
@@ -207,6 +218,18 @@ object StreamEngine {
             mgr.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
         } ?: mgr.cameraIdList.firstOrNull() ?: run { postError("לא נמצאה מצלמה"); return }
         val ch = mgr.getCameraCharacteristics(id)
+        val ratioRange = if (android.os.Build.VERSION.SDK_INT >= 30) ch.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE) else null
+        if (ratioRange != null) {
+            useZoomRatio = true
+            zoomMin = ratioRange.lower
+            zoomMax = ratioRange.upper.coerceAtMost(10f)
+        } else {
+            useZoomRatio = false
+            zoomMin = 1f
+            zoomMax = (ch.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 1f).coerceAtMost(10f)
+        }
+        activeArray = ch.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+        zoom = zoom.coerceIn(zoomMin, zoomMax)
         val map = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return
         val all = map.getOutputSizes(SurfaceTexture::class.java)?.toList() ?: emptyList()
         val wide = all.filter { abs(it.width.toFloat() / it.height - 16f / 9f) < 0.02f }.ifEmpty { all }
@@ -259,6 +282,8 @@ object StreamEngine {
                                 } else if (stabModes.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON)) {
                                     b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON)
                                 }
+                                request = b
+                                applyZoomTo(b)
                                 s.setRepeatingRequest(b.build(), null, camHandler)
                             } catch (e: Exception) {
                                 Log.e(TAG, "repeating request", e)
@@ -290,7 +315,38 @@ object StreamEngine {
         }
     }
 
+    /** Sets camera zoom (1 = normal, below 1 = ultra-wide where supported). */
+    fun setZoom(z: Float) {
+        zoom = z.coerceIn(zoomMin, zoomMax)
+        if (!initialized) return
+        camHandler.post {
+            val b = request ?: return@post
+            val s = session ?: return@post
+            try {
+                applyZoomTo(b)
+                s.setRepeatingRequest(b.build(), null, camHandler)
+            } catch (e: Exception) {
+                Log.w(TAG, "zoom", e)
+            }
+        }
+    }
+
+    private fun applyZoomTo(b: CaptureRequest.Builder) {
+        if (useZoomRatio && android.os.Build.VERSION.SDK_INT >= 30) {
+            b.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoom)
+        } else {
+            val a = activeArray ?: return
+            val z = zoom.coerceAtLeast(1f)
+            val w = (a.width() / z).toInt()
+            val h = (a.height() / z).toInt()
+            val l = a.left + (a.width() - w) / 2
+            val t = a.top + (a.height() - h) / 2
+            b.set(CaptureRequest.SCALER_CROP_REGION, android.graphics.Rect(l, t, l + w, t + h))
+        }
+    }
+
     fun stopCamera() {
+        request = null
         try { session?.close() } catch (_: Exception) {}
         session = null
         try { camera?.close() } catch (_: Exception) {}
