@@ -1,0 +1,53 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build
+        run: |
+          chmod +x gradlew
+          set -o pipefail
+          ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
+
+      - name: Report compile errors
+        if: failure()
+        run: |
+          grep -E "^e: |error:|What went wrong|Exception:" -A2 build.log | head -60 | while IFS= read -r line; do
+            echo "::error::${line}"
+          done
+
+      - name: Rename APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk MultiStreamCam.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MultiStreamCam
+          path: MultiStreamCam.apk
+
+      - name: Publish release (download link for the phone)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="latest-${GITHUB_REF_NAME//\//-}"
+          gh release delete "$TAG" --cleanup-tag -y || true
+          gh release create "$TAG" MultiStreamCam.apk \
+            --title "MultiStreamCam build ${GITHUB_RUN_NUMBER} (${GITHUB_REF_NAME})" \
+            --notes "הורד את הקובץ MultiStreamCam.apk לטלפון והתקן." \
+            --target "$GITHUB_SHA" --prerelease
