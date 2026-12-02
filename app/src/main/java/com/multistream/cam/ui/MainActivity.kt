@@ -722,11 +722,11 @@ class MainActivity : AppCompatActivity() {
         }
         // Highlight the preset we are at (or just passed), showing the exact value on it.
         val z = currentZoom()
-        var sel = 0
-        for (i in zoomValues.indices) if (zoomValues[i] <= z + 0.04f) sel = i
+        var cur = 0
+        for (i in zoomValues.indices) if (zoomValues[i] <= z + 0.04f) cur = i
         for (i in zoomValues.indices) {
             val tv = zoomPresets.getChildAt(i) as TextView
-            val selected = i == sel
+            val selected = i == cur
             val shown = if (selected) z else zoomValues[i]
             tv.text = zoomLabel(shown)
             tv.setTextColor(if (selected) Color.BLACK else Color.WHITE)
