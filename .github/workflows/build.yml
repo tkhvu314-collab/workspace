@@ -29,7 +29,7 @@ jobs:
       - name: Report compile errors
         if: failure()
         run: |
-          grep -E "^e: |error:|What went wrong|Exception:" -A2 build.log | head -60 | while IFS= read -r line; do
+          { grep -E "^e: " build.log; grep -E "error:|What went wrong" -A2 build.log; } | head -9 | while IFS= read -r line; do
             echo "::error::${line}"
           done
 

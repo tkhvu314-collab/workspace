@@ -39,7 +39,7 @@ object StreamEngine {
 
     class LiveEntry(val cfg: DestConfig, val sink: MediaSink, val startMs: Long, internal val output: Output?)
 
-    internal class Output(
+    class Output(
         val cfg: DestConfig,
         val encoder: VideoEncoder,
         val surface: EGLSurface,
