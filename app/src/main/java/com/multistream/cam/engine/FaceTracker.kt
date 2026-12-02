@@ -9,10 +9,10 @@ import java.nio.ByteBuffer
 import kotlin.math.abs
 
 /**
- * Finds faces in small snapshots of the frame and moves [CropState.targetX/Y]
- * so the vertical window follows the person.
+ * Finds faces in small snapshots of the frame and updates [TrackTarget]
+ * so the destination windows follow the person.
  */
-class FaceTracker(private val crop: CropState) {
+class FaceTracker(private val target: TrackTarget) {
     private val detector = FaceDetection.getClient(
         FaceDetectorOptions.Builder()
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
@@ -36,16 +36,15 @@ class FaceTracker(private val crop: CropState) {
                 .addOnSuccessListener { faces ->
                     facesFound = faces.size
                     if (faces.isEmpty()) return@addOnSuccessListener
-                    val cx = crop.centerX
+                    val cx = target.x.takeIf { !it.isNaN() } ?: 0.5f
                     val best = faces.maxByOrNull { f ->
                         val b = f.boundingBox
                         val fx = b.exactCenterX() / W
                         b.width().toFloat() * b.height() * (1.5f - abs(fx - cx))
                     } ?: return@addOnSuccessListener
                     val b = best.boundingBox
-                    crop.targetX = b.exactCenterX() / W
-                    // Keep the face in the upper part of the vertical frame.
-                    crop.targetY = b.exactCenterY() / H + crop.cropH() * 0.12f
+                    target.x = b.exactCenterX() / W
+                    target.y = b.exactCenterY() / H
                 }
                 .addOnFailureListener { Log.w(TAG, "detect failed", it) }
                 .addOnCompleteListener { busy = false }

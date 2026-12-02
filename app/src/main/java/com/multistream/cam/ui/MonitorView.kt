@@ -98,9 +98,17 @@ class MonitorView(context: Context, val type: DestType, val portrait: Boolean, t
         layoutParams = lp
     }
 
-    fun setState(text: String, live: Boolean, color: Int) {
+    fun setState(text: String, live: Boolean, color: Int, selected: Boolean) {
         label.text = text
-        border.setColor(if (live) color else Color.argb(150, 255, 255, 255))
+        val pad = ((if (selected) 3.5f else 2f) * density).toInt()
+        if (paddingLeft != pad) setPadding(pad, pad, pad, pad)
+        border.setColor(
+            when {
+                selected -> Color.rgb(0xFF, 0xD5, 0x4F)
+                live -> color
+                else -> Color.argb(150, 255, 255, 255)
+            }
+        )
     }
 
     /** Called before removal so the GL side lets go of the surface immediately. */

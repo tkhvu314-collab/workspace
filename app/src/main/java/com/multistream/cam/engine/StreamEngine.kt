@@ -64,7 +64,8 @@ object StreamEngine {
     private var previewH = 0
     private val stMatrix = FloatArray(16)
     private val fullRect = RectF(0f, 0f, 1f, 1f)
-    private val cropRect = RectF()
+    private val rects = HashMap<DestType, RectF>() // GL thread only
+    private fun rectFor(t: DestType) = rects.getOrPut(t) { RectF() }
 
     // Camera
     private lateinit var camThread: HandlerThread
@@ -106,12 +107,17 @@ object StreamEngine {
         private set
 
     // Small live previews, one per destination (GL thread only)
-    private class Monitor(val surface: EGLSurface, var w: Int, var h: Int, var portrait: Boolean, val owner: Any)
+    private class Monitor(val type: DestType, val surface: EGLSurface, var w: Int, var h: Int, var portrait: Boolean, val owner: Any)
     private val monitors = LinkedHashMap<DestType, Monitor>()
     private var frameNo = 0L
 
     // Tracking
-    val crop = CropState()
+    /** Each destination's own window (position + zoom) inside the camera frame. */
+    private val crops = java.util.concurrent.ConcurrentHashMap<DestType, CropState>()
+    @Volatile private var frameAspect = 16f / 9f
+    val trackTarget = TrackTarget()
+    /** Auto-tracking on/off (moves every window that is not the full frame). */
+    @Volatile var autoTrack = false
     private var tracker: FaceTracker? = null
     private var trackSurface: EGLSurface? = null
     private val trackBuf: ByteBuffer =
@@ -138,7 +144,7 @@ object StreamEngine {
             cameraSurface = Surface(surfaceTexture)
             trackSurface = egl.createPbuffer(FaceTracker.W, FaceTracker.H)
         }
-        tracker = FaceTracker(crop)
+        tracker = FaceTracker(trackTarget)
         initialized = true
     }
 
@@ -172,6 +178,18 @@ object StreamEngine {
         }
     }
 
+    // ------------------------------------------------------------------ per-destination windows
+
+    /** The window of [type]; created / re-shaped to the destination's orientation. */
+    fun crop(type: DestType, portrait: Boolean): CropState {
+        val aspect = if (portrait) CropState.PORTRAIT else CropState.LANDSCAPE
+        val c = crops.getOrPut(type) { CropState(aspect, frameAspect).also { it.reset() } }
+        c.setAspect(aspect)
+        return c
+    }
+
+    fun cropOrNull(type: DestType): CropState? = crops[type]
+
     // ------------------------------------------------------------------ destination previews
 
     /** Attach / detach the small preview window of a destination (surface = null to detach). */
@@ -189,7 +207,7 @@ object StreamEngine {
                     val es = egl.createWindowSurface(surface)
                     egl.makeCurrent(es)
                     android.opengl.EGL14.eglSwapInterval(egl.display, 0)
-                    monitors[type] = Monitor(es, w, h, portrait, owner)
+                    monitors[type] = Monitor(type, es, w, h, portrait, owner)
                 } catch (e: Exception) {
                     Log.w(TAG, "monitor surface", e)
                 }
@@ -251,8 +269,8 @@ object StreamEngine {
         camKey = key
         cameraSize = size
         cameraFps = range.upper
-        crop.frameAspect = size.width.toFloat() / size.height
-        crop.clamp()
+        frameAspect = size.width.toFloat() / size.height
+        crops.values.forEach { it.frameAspect = frameAspect }
         realtimeTimestamps = ch.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) ==
             CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
         runOnGlSync { surfaceTexture.setDefaultBufferSize(size.width, size.height) }
@@ -366,8 +384,10 @@ object StreamEngine {
             return
         }
         val ts = frameTimeNs(surfaceTexture.timestamp)
-        crop.step()
-        crop.rect(cropRect)
+        for ((t, c) in crops) {
+            if (autoTrack) c.step(trackTarget)
+            c.rect(rectFor(t))
+        }
         val rot = rotation
 
         previewEgl?.let {
@@ -380,7 +400,7 @@ object StreamEngine {
             for (m in monitors.values) {
                 try {
                     egl.makeCurrent(m.surface)
-                    renderer.draw(stMatrix, rot, if (m.portrait) cropRect else fullRect, false, m.w, m.h)
+                    renderer.draw(stMatrix, rot, rects[m.type] ?: fullRect, false, m.w, m.h)
                     egl.swap(m.surface)
                 } catch (e: Exception) {
                     Log.w(TAG, "monitor draw", e)
@@ -393,7 +413,7 @@ object StreamEngine {
             o.lastNs = ts
             try {
                 egl.makeCurrent(o.surface)
-                renderer.draw(stMatrix, rot, if (o.cfg.portrait) cropRect else fullRect, false, o.cfg.width, o.cfg.height)
+                renderer.draw(stMatrix, rot, rects[o.cfg.type] ?: fullRect, false, o.cfg.width, o.cfg.height)
                 egl.setPresentationTime(o.surface, ts)
                 egl.swap(o.surface)
             } catch (e: Exception) {
@@ -404,7 +424,7 @@ object StreamEngine {
         val t = tracker
         val ts2 = trackSurface
         val now = SystemClock.uptimeMillis()
-        if (crop.autoTrack && t != null && ts2 != null && !t.busy && now - lastTrackMs > 120) {
+        if (autoTrack && crops.values.any { !it.isFull() } && t != null && ts2 != null && !t.busy && now - lastTrackMs > 120) {
             lastTrackMs = now
             try {
                 egl.makeCurrent(ts2)
@@ -437,6 +457,7 @@ object StreamEngine {
         if (cfg.type.isRtmp && cfg.key.isBlank() && cfg.type != DestType.CUSTOM) {
             postError("${cfg.type.label}: חסר מפתח שידור (Stream Key)"); return false
         }
+        crop(cfg.type, cfg.portrait)
         var entry: LiveEntry? = null
         var failure: String? = null
         runOnGlSync {

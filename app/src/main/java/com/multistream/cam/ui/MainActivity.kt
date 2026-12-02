@@ -73,8 +73,8 @@ class MainActivity : AppCompatActivity() {
     private val enlarged = HashSet<DestType>()
     private lateinit var zoomMode: TextView
     private lateinit var zoomPresets: LinearLayout
-    /** false = zoom the camera (everything), true = zoom only the vertical frame. */
-    private var zoomCropOnly = false
+    /** null = zoom / move applies to everything; otherwise only to this destination. */
+    private var selectedDest: DestType? = null
     private var zoomKey = ""
     private var zoomValues = floatArrayOf()
 
@@ -165,28 +165,30 @@ class MainActivity : AppCompatActivity() {
 
         btnLive.setOnClickListener { onLiveClicked() }
         btnTrack.setOnClickListener {
-            val c = StreamEngine.crop
-            c.autoTrack = !c.autoTrack
-            if (c.autoTrack) {
-                c.targetX = Float.NaN; c.targetY = Float.NaN
-                toast("המסגרת תעקוב אחרי הפנים של מי שמצולם")
+            StreamEngine.autoTrack = !StreamEngine.autoTrack
+            if (StreamEngine.autoTrack) {
+                StreamEngine.trackTarget.x = Float.NaN; StreamEngine.trackTarget.y = Float.NaN
+                toast("המסגרות יעקבו אחרי הפנים של מי שמצולם")
             }
             refresh()
         }
         findViewById<View>(R.id.btnCenter).setOnClickListener {
-            StreamEngine.crop.apply { autoTrack = false; centerX = 0.5f; centerY = 0.5f; scale = 1f }
+            StreamEngine.autoTrack = false
+            val sel = selectedDest
+            if (sel != null) StreamEngine.cropOrNull(sel)?.reset()
+            else DestType.entries.forEach { StreamEngine.cropOrNull(it)?.reset() }
             refresh()
         }
         zoomMode = findViewById(R.id.zoomMode)
         zoomPresets = findViewById(R.id.zoomPresets)
         zoomMode.setOnClickListener {
-            zoomCropOnly = !zoomCropOnly
-            toast(if (zoomCropOnly) "זום רק על המסגרת לאורך" else "זום על הכל – כל היעדים")
-            refreshZoom()
+            if (selectedDest != null) selectDest(null)
+            else toast("לזום על יעד אחד בלבד – לחץ על התצוגה שלו למטה (או על המסגרת שלו)")
         }
         overlay.onPinch = { f -> setZoom(currentZoom() * f) }
+        overlay.onSelect = { t -> selectDest(t) }
         overlay.onUserMoved = {
-            if (StreamEngine.crop.autoTrack) { StreamEngine.crop.autoTrack = false; refresh() }
+            if (StreamEngine.autoTrack) { StreamEngine.autoTrack = false; refresh() }
         }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -636,15 +638,18 @@ class MainActivity : AppCompatActivity() {
             liveHalo.alpha = 0f
         }
 
-        // vertical crop + tracking
-        val portraitNames = DestType.entries.filter { t ->
-            val e = StreamEngine.entry(t)
-            if (e != null) e.cfg.portrait else configs[t]?.let { it.enabled && it.portrait } == true
-        }.map { shortName(it) }
-        overlay.showCrop = portraitNames.isNotEmpty()
-        overlay.labels = "לאורך: " + portraitNames.joinToString(" + ")
-        trackBox.visibility = if (portraitNames.isNotEmpty()) View.VISIBLE else View.GONE
-        val tracking = StreamEngine.crop.autoTrack
+        // each destination's window + tracking
+        val visible = visibleDests()
+        if (selectedDest != null && visible.none { it.type == selectedDest }) selectedDest = null
+        val frames = visible.mapNotNull { c ->
+            val crop = StreamEngine.crop(c.type, c.portrait)
+            if (!crop.isFull() || c.type == selectedDest) CropOverlayView.Frame(c.type, shortName(c.type), crop) else null
+        }
+        overlay.frames = frames
+        overlay.selected = selectedDest
+        val tracking = StreamEngine.autoTrack
+        overlay.tracking = tracking
+        trackBox.visibility = if (frames.any { !it.crop.isFull() }) View.VISIBLE else View.GONE
         btnTrack.setBackgroundResource(if (tracking) R.drawable.bg_round_btn_on else R.drawable.bg_round_btn)
         trackLabel.text = if (tracking) "מעקב פועל" else "מעקב"
 
@@ -656,28 +661,36 @@ class MainActivity : AppCompatActivity() {
 
     // ================================================================== zoom
 
-    private fun currentZoom(): Float =
-        if (zoomCropOnly) 1f / StreamEngine.crop.scale else StreamEngine.zoom
+    /** Destinations that are on (selected or currently live), with their current config. */
+    private fun visibleDests(): List<DestConfig> = DestType.entries.mapNotNull { t ->
+        StreamEngine.entry(t)?.cfg ?: configs[t]?.takeIf { it.enabled }
+    }
+
+    private fun selectDest(t: DestType?) {
+        selectedDest = t
+        if (t != null) toast("זום ותזוזה רק על ${shortName(t)}. ללחוץ \"הכל\" למעלה כדי לחזור")
+        refresh()
+    }
+
+    private fun selectedCrop() = selectedDest?.let { t ->
+        visibleDests().firstOrNull { it.type == t }?.let { StreamEngine.crop(t, it.portrait) }
+    }
+
+    private fun currentZoom(): Float = selectedCrop()?.zoom ?: StreamEngine.zoom
 
     private fun setZoom(z: Float) {
-        if (zoomCropOnly) {
-            StreamEngine.crop.scale = (1f / z).coerceIn(MIN_CROP_SCALE, 1f)
-            StreamEngine.crop.clamp()
-        } else {
-            StreamEngine.setZoom(z)
-        }
+        val c = selectedCrop()
+        if (c != null) c.zoom = z else StreamEngine.setZoom(z)
         refreshZoom()
     }
 
     private fun refreshZoom() {
-        val hasPortrait = overlay.showCrop
-        if (!hasPortrait) zoomCropOnly = false
-        zoomMode.visibility = if (hasPortrait) View.VISIBLE else View.GONE
-        zoomMode.text = if (zoomCropOnly) "🔍 רק לאורך" else "🔍 הכל"
-        zoomMode.setTextColor(if (zoomCropOnly) Color.rgb(0x69, 0xF0, 0xAE) else Color.WHITE)
+        val sel = selectedDest
+        zoomMode.text = if (sel != null) "🎯 ${shortName(sel)}  ✕" else "🎯 הכל"
+        zoomMode.setTextColor(if (sel != null) Color.rgb(0xFF, 0xD5, 0x4F) else Color.WHITE)
 
-        val values = if (zoomCropOnly) {
-            floatArrayOf(1f, 1.5f, 2f, 1f / MIN_CROP_SCALE)
+        val values = if (sel != null) {
+            floatArrayOf(1f, 1.5f, 2f, 3f, 4f)
         } else {
             val min = StreamEngine.zoomMin
             val max = StreamEngine.zoomMax
@@ -688,7 +701,7 @@ class MainActivity : AppCompatActivity() {
             if (list.size == 1 && max > 1.2f) list += max
             list.toFloatArray()
         }
-        val key = values.joinToString() + zoomCropOnly
+        val key = values.joinToString() + sel?.name
         if (key != zoomKey) {
             zoomKey = key
             zoomValues = values
@@ -743,9 +756,11 @@ class MainActivity : AppCompatActivity() {
             for ((t, portrait) in wanted) {
                 val mv = MonitorView(this, t, portrait, shortName(t))
                 mv.setEnlarged(t in enlarged)
-                mv.setOnClickListener {
+                mv.setOnClickListener { selectDest(if (selectedDest == t) null else t) }
+                mv.setOnLongClickListener {
                     if (!enlarged.add(t)) enlarged.remove(t)
                     mv.setEnlarged(t in enlarged)
+                    true
                 }
                 monitorRow.addView(mv)
                 monitorViews[t] = mv
@@ -759,7 +774,9 @@ class MainActivity : AppCompatActivity() {
                 active -> if (t.isRtmp) "● LIVE  " else "● REC  "
                 else -> "◌ "
             }
-            mv.setState(tag + shortName(t), e != null, if (active) LIVE_RED else AMBER)
+            val z = StreamEngine.cropOrNull(t)?.zoom ?: 1f
+            val zt = if (z > 1.05f) "  ${zoomLabel(z)}" else ""
+            mv.setState(tag + shortName(t) + zt, e != null, if (active) LIVE_RED else AMBER, t == selectedDest)
         }
     }
 
